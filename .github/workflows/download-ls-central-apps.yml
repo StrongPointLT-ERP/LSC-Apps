@@ -1,8 +1,9 @@
 # Downloads LS Central .app files from LS Retail's public Update Service and opens a pull request
 # that adds them to this repository: app.zip (LS Central + its LS dependencies) and test_app.zip
 # (LS Central Autotests, matching version). Both zips go into the target folder (default
-# "LS Central/latest") and into a version folder next to it ("LS Central/29.0.5", or
-# "LS Central/28.0" for a .0 release).
+# "LS Central/latest"). Only a manual run with "create_version_folder" on also copies them into a
+# version folder next to it ("LS Central/29.0.5", or "LS Central/28.0" for a .0 release); the
+# scheduled run never does.
 #
 # Runs every Wednesday at 01:00 UTC with the defaults below, and on demand from the Actions tab with
 # your own inputs.
@@ -44,6 +45,10 @@ on:
         description: "Also download Microsoft apps (Base Application makes app.zip over 100 MB - needs Git LFS)"
         type: boolean
         default: false
+      create_version_folder:
+        description: "Also copy the zips into a version folder next to the target folder (e.g. LS Central/29.0.5)"
+        type: boolean
+        default: false
 
 permissions:
   contents: write
@@ -61,6 +66,7 @@ env:
   IN_TESTS:    ${{ github.event_name == 'schedule' && 'true'  || inputs.include_test_app }}
   IN_DEPS:     ${{ github.event_name == 'schedule' && 'true'  || inputs.include_dependencies }}
   IN_MS:       ${{ github.event_name == 'schedule' && 'false' || inputs.include_microsoft_apps }}
+  IN_VERFOLDER: ${{ github.event_name == 'schedule' && 'false' || inputs.create_version_folder }}
 
 jobs:
   download:
@@ -98,6 +104,7 @@ jobs:
 
       - name: Copy to version folder
         id: versionfolder
+        if: env.IN_VERFOLDER == 'true'
         shell: bash
         env:
           VERSION: ${{ steps.download.outputs.version }}
@@ -134,7 +141,8 @@ jobs:
           # -f: *.zip may be in .gitignore
           git add -A -f -- "$FOLDER/app.zip"
           if [ -f "$FOLDER/test_app.zip" ]; then git add -A -f -- "$FOLDER/test_app.zip"; fi
-          git add -A -f -- "$DEST"
+          # DEST is empty unless the version folder was requested
+          if [ -n "${DEST:-}" ]; then git add -A -f -- "$DEST"; fi
           if git diff --cached --quiet; then
             echo "No changes - $BASE already has the LS Central $VERSION apps."
             echo "No changes - \`$BASE\` already has the LS Central $VERSION apps." >> "$GITHUB_STEP_SUMMARY"
@@ -155,7 +163,9 @@ jobs:
           git push -u origin "$BRANCH"
 
           TITLE="Update LS Central apps to $VERSION"
-          BODY="LS Central apps $VERSION downloaded from the LS Retail Update Service into \`$FOLDER\` and \`$DEST\` (\`app.zip\`, test app in \`test_app.zip\`) by workflow run [#${GITHUB_RUN_NUMBER}](${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID})."
+          WHERE="\`$FOLDER\`"
+          if [ -n "${DEST:-}" ]; then WHERE="\`$FOLDER\` and \`$DEST\`"; fi
+          BODY="LS Central apps $VERSION downloaded from the LS Retail Update Service into $WHERE (\`app.zip\`, test app in \`test_app.zip\`) by workflow run [#${GITHUB_RUN_NUMBER}](${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID})."
 
           if URL=$(gh pr create --base "$BASE" --head "$BRANCH" --title "$TITLE" --body "$BODY" 2>&1); then
             echo "Pull request: $URL"
